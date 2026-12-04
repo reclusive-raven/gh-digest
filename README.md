@@ -47,7 +47,8 @@ For each repository of a source (archived ones are skipped), inside the calendar
 
 ## Behaviour worth knowing
 
-- **All or nothing.** Every source is read, and summarised, before any email is sent. If any repository cannot be read completely, or a summary still fails its check after three attempts, the run exits non-zero and sends nothing, so rerunning the same `--date` never repeats an email. If sending itself fails part way, the error names the sources already sent; rerun with the rest.
+- Every source is read and summarised before email delivery starts. Incomplete reads and summaries that fail validation stop delivery. After an SMTP error, check which sources were accepted before rerunning any of them.
+- Automation can pass `--delivery-hook EXECUTABLE` with `--to`. The CLI calls the hook with the date, source and status (`quiet`, `attempting`, `accepted`, or `retry`). A failed `attempting` hook stops the send. When SMTP acceptance is uncertain, `attempting` is the last status and the operator can check delivery before retrying.
 - **Quiet days send nothing** unless `--send-on-empty` is set.
 - **Summaries are checked.** Claude (`claude-sonnet-5-5`, through the Messages API with structured output) must cite a collected event for every line it writes, and may cite only events of the repository it is describing. Links are built from the collected events, never taken from the model. A summary that fails the check is rejected.
 - **Output.** stdout gets the digests; stderr gets one status line per source and never digest text, so stdout can be discarded in CI logs.
