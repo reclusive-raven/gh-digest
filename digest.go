@@ -236,15 +236,16 @@ type sender func(ctx context.Context, to []string, subject, text, html string) e
 
 // options is one run.
 type options struct {
-	Sources     []string
-	Date        time.Time
-	Loc         *time.Location
-	TZ          string
-	To          []string
-	AlsoTo      map[string][]string // lower-cased source → extra recipients
-	SendOnEmpty bool
-	HTML        bool
-	Attempts    int // summary attempts per source
+	Sources        []string
+	Date           time.Time
+	Loc            *time.Location
+	TZ             string
+	To             []string
+	AlsoTo         map[string][]string // lower-cased source → extra recipients
+	SendOnEmpty    bool
+	HTML           bool
+	Attempts       int // summary attempts per source
+	RecordDelivery func(ctx context.Context, date, source, status string) error
 }
 
 // built is one source's email, ready to print or send.
@@ -253,8 +254,7 @@ type built struct {
 }
 
 // run reads and summarises every source before sending anything, so an
-// incomplete read or a rejected summary sends nothing and a rerun of the
-// same date never repeats an email. stderr carries status lines only.
+// incomplete read or a rejected summary sends nothing.
 func run(ctx context.Context, c *client, sum summarizer, send sender, o options, stdout, stderr io.Writer) error {
 	w := windowFor(o.Date, o.Loc)
 	date := o.Date.Format("2006-01-02")
@@ -284,9 +284,11 @@ func run(ctx context.Context, c *client, sum summarizer, send sender, o options,
 	}
 
 	var out []built
+	var quiet []string
 	for _, s := range sections {
 		if s.Events == 0 && !o.SendOnEmpty {
 			fmt.Fprintf(stderr, "%s %s: quiet (%s), nothing to send\n", s.Source, date, plural(s.Tracked, "repo"))
+			quiet = append(quiet, s.Source)
 			continue
 		}
 		if sum != nil && len(s.Active) > 0 {
@@ -322,10 +324,32 @@ func run(ctx context.Context, c *client, sum summarizer, send sender, o options,
 	if len(o.To) == 0 {
 		return nil
 	}
+	record := func(source, status string) error {
+		if o.RecordDelivery != nil {
+			if err := o.RecordDelivery(ctx, date, source, status); err != nil {
+				return fmt.Errorf("recording %s %s for %s: %w", date, status, source, err)
+			}
+		}
+		return nil
+	}
+	for _, source := range quiet {
+		if err := record(source, "quiet"); err != nil {
+			return err
+		}
+	}
 	var sent []string
 	for _, b := range out {
 		to := recipients(o.To, o.AlsoTo[strings.ToLower(b.Source)])
+		if err := record(b.Source, "attempting"); err != nil {
+			return err
+		}
 		if err := send(ctx, to, b.Subject, b.Text, b.HTML); err != nil {
+			if errors.Is(err, errDeliveryUncertain) {
+				return fmt.Errorf("sending %s: %w", b.Source, err)
+			}
+			if recordErr := record(b.Source, "retry"); recordErr != nil {
+				return errors.Join(err, recordErr)
+			}
 			if len(sent) > 0 {
 				return fmt.Errorf("sending %s failed after sending %s: %w", b.Source, strings.Join(sent, ", "), err)
 			}
@@ -333,6 +357,9 @@ func run(ctx context.Context, c *client, sum summarizer, send sender, o options,
 		}
 		sent = append(sent, b.Source)
 		fmt.Fprintf(stderr, "%s %s: sent to %d recipient(s)\n", b.Source, date, len(to))
+		if err := record(b.Source, "accepted"); err != nil {
+			return err
+		}
 	}
 	return nil
 }

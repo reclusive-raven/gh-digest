@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"mime"
 	"mime/multipart"
@@ -16,6 +17,8 @@ import (
 	"strings"
 	"time"
 )
+
+var errDeliveryUncertain = errors.New("SMTP acceptance could not be confirmed")
 
 // buildMessage is a multipart/alternative email, plain part first, both
 // quoted-printable, with a Q-encoded subject.
@@ -107,8 +110,12 @@ func smtpSender(host, port, user, pass string) sender {
 			return err
 		}
 		if err := w.Close(); err != nil {
-			return err
+			var reply *textproto.Error
+			if errors.As(err, &reply) && reply.Code >= 400 && reply.Code < 600 {
+				return err
+			}
+			return fmt.Errorf("%w: %v", errDeliveryUncertain, err)
 		}
-		return c.Quit()
+		return nil // The server accepted the message. Closing the connection cannot undo it.
 	}
 }

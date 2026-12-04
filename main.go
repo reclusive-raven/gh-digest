@@ -72,6 +72,7 @@ Environment:
 	fs.Var(&to, "to", "email the digests to these addresses (comma-separated or repeated)")
 	fs.Var(&alsoTo, "also-to", "source=address: an extra recipient for one source's digest (repeatable)")
 	sendOnEmpty := fs.Bool("send-on-empty", false, "send a digest for a source with no activity")
+	deliveryHook := fs.String("delivery-hook", "", "run an executable with the report date, source and delivery status")
 	html := fs.Bool("html", false, "print the HTML instead of the plain text")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -125,6 +126,16 @@ Environment:
 	}
 	if len(to) == 0 && len(alsoTo) > 0 {
 		return errors.New("--also-to needs --to")
+	}
+	if *deliveryHook != "" {
+		if len(to) == 0 {
+			return errors.New("--delivery-hook needs --to")
+		}
+		o.RecordDelivery = func(ctx context.Context, date, source, status string) error {
+			cmd := exec.CommandContext(ctx, *deliveryHook, date, source, status)
+			cmd.Stderr = stderr
+			return cmd.Run()
+		}
 	}
 
 	var send sender

@@ -59,6 +59,44 @@ func TestRunSendsActiveSourcesOnly(t *testing.T) {
 	}
 }
 
+func TestRunRecordsDeliveryAroundSMTP(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		sendError error
+		want      []string
+	}{
+		{"accepted", nil, []string{"calm:quiet", "busy:attempting", "send", "busy:accepted"}},
+		{"rejected", errors.New("SMTP rejected"), []string{"calm:quiet", "busy:attempting", "send", "busy:retry"}},
+		{"uncertain", errDeliveryUncertain, []string{"calm:quiet", "busy:attempting", "send"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls []string
+			o := testOptions("busy", "calm")
+			o.RecordDelivery = func(_ context.Context, date, source, status string) error {
+				if date != "2026-09-24" {
+					t.Fatalf("recorded date %q", date)
+				}
+				calls = append(calls, source+":"+status)
+				return nil
+			}
+			send := func(context.Context, []string, string, string, string) error {
+				calls = append(calls, "send")
+				return tc.sendError
+			}
+			err := run(context.Background(), fakeOrgs(t).client(), nil, send, o, new(bytes.Buffer), new(bytes.Buffer))
+			if (err != nil) != (tc.sendError != nil) || !slices.Equal(calls, tc.want) {
+				t.Fatalf("calls %v, error %v", calls, err)
+			}
+		})
+	}
+	o := testOptions("busy")
+	o.RecordDelivery = func(context.Context, string, string, string) error { return errors.New("failed to save") }
+	var log []sent
+	if err := run(context.Background(), fakeOrgs(t).client(), nil, recorder(&log), o, new(bytes.Buffer), new(bytes.Buffer)); err == nil || len(log) != 0 {
+		t.Fatalf("sent %+v, error %v", log, err)
+	}
+}
+
 // One unreadable repository anywhere means nothing is sent for any source.
 func TestRunSendsNothingOnAnIncompleteRead(t *testing.T) {
 	f := fakeOrgs(t)
